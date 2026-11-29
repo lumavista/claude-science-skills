@@ -1,0 +1,574 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>3D Explainer</title>
+<!--
+  Starter page for the 3d-science-explainer skill. It passes
+  scripts/headless_check.js in the desktop, MOBILE=1 and REDUCED=1 profiles.
+
+  To make a real presentation: replace SCENES (copy, narration, and each
+  scene's build() — the 3D subject), keep the engine below it. Scene geometry
+  comes from place(i), the same path scripts/pptx_to_scenes.py lays out, so a
+  converted deck's cam/look values drop straight in.
+
+  Offline copy: replace the CDN tag with <script id="three-r128">…contents of
+  three.min.js r128…</script>. The id keeps it apart from app code.
+-->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  :root {
+    --bg: #05080e; --ink: #eef3f8; --muted: #9fb0c3; --accent: #7fd3ff;
+    --num: #ffd27f; --warn: #ff9d8a; --panel: rgba(8, 13, 22, 0.82);
+    --focus: #ffe36e;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden; user-select: none; -webkit-user-select: none; }
+  #stage, #stage canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+
+  /* HUD */
+  #hud { position: fixed; left: max(16px, 5vw); top: max(16px, 8vh); max-width: min(620px, 88vw);
+    pointer-events: none; text-shadow: 0 1px 12px rgba(0,0,0,.85), 0 0 2px rgba(0,0,0,.9); }
+  #eyebrow { font-size: .78rem; letter-spacing: .22em; text-transform: uppercase; color: var(--accent); margin: 0 0 .4rem; }
+  #title { font-size: clamp(1.8rem, 4.4vw, 3.4rem); line-height: 1.08; margin: 0 0 .9rem; font-weight: 650; }
+  #lines p { margin: .25rem 0; font-size: clamp(1rem, 1.6vw, 1.25rem); color: var(--ink); }
+  .w { display: inline-block; opacity: 0; transform: translateY(.4em); animation: rise .6s cubic-bezier(.2,.7,.2,1) forwards; }
+  .hl { color: var(--accent); } .num { color: var(--num); font-variant-numeric: tabular-nums; } .warn { color: var(--warn); }
+  @keyframes rise { to { opacity: 1; transform: none; } }
+
+  #counter { position: fixed; left: max(16px, 5vw); bottom: 84px; color: var(--muted);
+    font-variant-numeric: tabular-nums; letter-spacing: .12em; font-size: .85rem; }
+  #captions { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%);
+    max-width: min(760px, 92vw); padding: .45rem .8rem; border-radius: 6px; background: var(--panel);
+    font-size: clamp(.95rem, 1.5vw, 1.15rem); text-align: center; }
+  #captions:empty, body.no-cc #captions { display: none; }
+
+  /* controls: every action is reachable without a keyboard shortcut */
+  #controls { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 8px; justify-content: center;
+    flex-wrap: wrap; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
+  #controls button, #gate, #transcript button { min-height: 42px; min-width: 42px; padding: 0 14px; border-radius: 8px;
+    border: 1px solid rgba(255,255,255,.22); background: var(--panel); color: var(--ink); font: inherit; cursor: pointer; }
+  #controls button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+  #controls button:disabled { opacity: .4; cursor: default; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+  #gate-wrap { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(3,5,9,.86); z-index: 5; }
+  #gate-wrap.gone { display: none; }
+  #gate { font-size: 1.1rem; padding: 0 28px; min-height: 52px; }
+  #gate-wrap p { color: var(--muted); text-align: center; max-width: 34ch; margin: 1rem auto 0; }
+
+  #transcript { position: fixed; inset: 6vh 6vw; overflow: auto; padding: 24px 28px; z-index: 6;
+    background: rgba(6,10,18,.96); border: 1px solid rgba(255,255,255,.18); border-radius: 10px; user-select: text; -webkit-user-select: text; }
+  #transcript[hidden] { display: none; }
+  #transcript h2 { margin-top: 0; } #transcript h3 { margin: 1.2rem 0 .3rem; color: var(--accent); }
+  #transcript p { max-width: 70ch; }
+
+  #err { position: fixed; top: 8px; right: 8px; max-width: 60vw; padding: 6px 10px; border-radius: 6px;
+    background: #5a1010; color: #fff; font: 12px/1.4 ui-monospace, monospace; z-index: 9; }
+  #err:empty { display: none; }
+
+  body.touch #controls .desk { display: none; }
+  @media (max-height: 520px) and (orientation: landscape) {
+    #title { font-size: 1.5rem; margin-bottom: .4rem; } #lines p:nth-child(n+2) { display: none; }
+    #captions, #counter { bottom: 64px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .w { animation: none; opacity: 1; transform: none; }
+  }
+  body.still .w { animation: none; opacity: 1; transform: none; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+</style>
+</head>
+<body>
+<div id="stage" aria-hidden="true"></div>
+
+<main id="hud" aria-live="polite" aria-atomic="true">
+  <p id="eyebrow"></p>
+  <h1 id="title"></h1>
+  <div id="lines"></div>
+</main>
+<div id="counter" aria-hidden="true"></div>
+<!-- the voice is already audible; captions are for people who cannot hear it, so screen readers skip them -->
+<div id="captions" aria-hidden="true"></div>
+
+<nav id="controls" aria-label="Presentation controls">
+  <button id="b-prev" aria-label="Previous scene">&#8592;</button>
+  <button id="b-auto" aria-pressed="false">Autoplay</button>
+  <button id="b-next" aria-label="Next scene">&#8594;</button>
+  <button id="b-sound" aria-pressed="true">Sound</button>
+  <button id="b-cc" aria-pressed="true">Captions</button>
+  <button id="b-transcript" aria-expanded="false" aria-controls="transcript">Transcript</button>
+  <button id="b-full" class="desk">Fullscreen</button>
+</nav>
+
+<section id="transcript" role="dialog" aria-label="Transcript" hidden>
+  <h2>Transcript</h2>
+  <div id="transcript-body"></div>
+  <button id="b-close">Close</button>
+</section>
+
+<div id="gate-wrap">
+  <div>
+    <button id="gate">Begin</button>
+    <p>Narrated, with sound. Arrow keys or swipe to move; A for autoplay, C for captions, T for the transcript.</p>
+  </div>
+</div>
+<div id="err" role="alert"></div>
+
+<script>
+/* ════════════════════════════════════════════════════════════════════════
+   CONTENT — replace this section. Copy uses <hl>, <num>, <warn> markers,
+   never raw HTML. Each build(g, P) adds the scene's 3D subject to group g
+   (positioned at the scene's anchor) and may return update(t, dt).
+   P = { mat(material, baseOpacity), particles(count) } — register every
+   material through P.mat so the fade can reach it without traversal.
+   ════════════════════════════════════════════════════════════════════════ */
+const SCENES = [
+  {
+    eyebrow: 'Structure',
+    title: 'Start with the parts',
+    lines: ['Every system is <hl>components</hl> and the links between them.',
+            'Here: <num>24</num> nodes, each joined to its nearest neighbours.'],
+    say: 'Every system starts as a set of parts and the links between them. ' +
+         'Here we have twenty-four nodes, each connected to its nearest neighbours in space. ' +
+         'Before asking what the system does, it pays to see how it is put together. ' +
+         'Notice that each node links only to the few nodes closest to it.',
+    chord: [98, 146.83, 196, 261.63],
+    build(g, P) {
+      const pts = [], sph = new THREE.SphereGeometry(1.4, 16, 12);
+      const m = P.mat(new THREE.MeshStandardMaterial({ color: 0x7fd3ff, roughness: .4, metalness: .1 }), 1);
+      for (let i = 0; i < 24; i++) {
+        const v = new THREE.Vector3().setFromSphericalCoords(14 + 6 * Math.sin(i * 2.3), Math.acos(1 - 2 * (i + .5) / 24), i * 2.39996);
+        pts.push(v); const s = new THREE.Mesh(sph, m); s.position.copy(v); g.add(s);
+      }
+      const seg = [];
+      pts.forEach((a, i) => pts.map((b, j) => [a.distanceTo(b), j]).sort((x, y) => x[0] - y[0]).slice(1, 4)
+        .forEach(([, j]) => { if (j > i) seg.push(a.x, a.y, a.z, pts[j].x, pts[j].y, pts[j].z); }));
+      const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3));
+      g.add(new THREE.LineSegments(lg, P.mat(new THREE.LineBasicMaterial({ color: 0xbfe9ff }), .55)));
+      return (t, dt) => { g.rotation.y += dt * .12; };
+    },
+  },
+  {
+    eyebrow: 'Scale',
+    title: 'Scale changes the picture',
+    lines: ['Each shell has <num>2×</num> the radius of the one inside it.',
+            'What looks smooth from far away is <hl>discrete</hl> up close.'],
+    say: 'Change the scale and the picture changes with it. Each shell here has twice the radius of the one inside it. ' +
+         'What looks smooth and continuous from far away turns out to be discrete when you come close.',
+    chord: [87.31, 130.81, 174.61, 261.63],
+    build(g, P) {
+      [2.75, 5.5, 11, 22].forEach((r, k) => {          // each radius doubles, as the copy says
+        const m = P.mat(new THREE.MeshBasicMaterial({ color: k % 2 ? 0xffd27f : 0x7fd3ff, wireframe: true }), .7 - k * .12);
+        g.add(new THREE.Mesh(new THREE.IcosahedronGeometry(r, k + 1), m));
+      });
+      return (t, dt) => g.children.forEach((c, k) => { c.rotation.y += dt * (.05 + k * .03) * (k % 2 ? -1 : 1); });
+    },
+  },
+  {
+    eyebrow: 'Process',
+    title: 'A process unfolds in steps',
+    lines: ['Material moves along a path in <num>4</num> stages.',
+            'The slowest stage <warn>sets the pace</warn> for all of them.'],
+    say: 'A process is a sequence of steps. Material moves along this path in four stages. ' +
+         'The slowest stage sets the pace for everything downstream of it.',
+    chord: [110, 164.81, 220, 329.63],
+    build(g, P) {
+      const curve = new THREE.CatmullRomCurve3([...Array(9)].map((_, i) =>
+        new THREE.Vector3(Math.cos(i * .9) * 16, (i - 4) * 4, Math.sin(i * .9) * 16)));
+      // four stages as separate segments with gaps between them; the slow third stage is narrow and warm
+      const STAGES = [[0, .3, 0x3b6a90, .6, 1], [.3, .6, 0x7ab8e8, .6, 1], [.6, .75, 0xff9d8a, .32, 3.5], [.75, 1, 0x3b6a90, .6, 1]];
+      STAGES.forEach(([a, b, color, r]) => {
+          const a2 = a + .008, b2 = b - .008;
+          const seg = new THREE.CatmullRomCurve3([...Array(12)].map((_, i) => curve.getPointAt(a2 + (b2 - a2) * i / 11)));
+          g.add(new THREE.Mesh(new THREE.TubeGeometry(seg, 40, r, 8),
+            P.mat(new THREE.MeshStandardMaterial({ color, roughness: .7 }), .95)));
+        });
+      const dotM = P.mat(new THREE.MeshStandardMaterial({ color: 0xffd27f, emissive: 0x332200 }), 1);
+      const dots = [...Array(14)].map(() => { const d = new THREE.Mesh(new THREE.SphereGeometry(.9, 12, 10), dotM); g.add(d); return d; });
+      // dots are evenly spaced in TIME; the slow stage takes 3.5x longer, so they crowd into it
+      const total = STAGES.reduce((a, s) => a + (s[1] - s[0]) * s[4], 0);
+      const posAt = phase => {
+        let left = phase * total;
+        for (const [a, b, , , slow] of STAGES) {
+          const span = (b - a) * slow;
+          if (left <= span) return a + left / slow;
+          left -= span;
+        }
+        return 1;
+      };
+      return (t) => dots.forEach((d, k) => {
+        d.position.copy(curve.getPointAt(Math.min(posAt((k / dots.length + t * .04) % 1), 1)));
+      });
+    },
+  },
+];
+
+/* ════════════════════════════════════════════════════════════════════════
+   ENGINE — usually left as is. Each block names the failure it prevents.
+   ════════════════════════════════════════════════════════════════════════ */
+(function () {
+const $ = id => document.getElementById(id);
+const errEl = $('err');
+function report(e) { if (!errEl.textContent) errEl.textContent = 'Error: ' + (e && e.message || e); console.error(e); }
+if (typeof THREE === 'undefined') { report('three.js did not load (offline or blocked CDN)'); return; }
+
+const coarse = window.matchMedia('(pointer: coarse)').matches;
+const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+if (coarse) document.body.classList.add('touch');
+/* Review mode, for the visual check: page.html#review&scene=3 opens scene 3
+   as a still frame: no gate, no sound, no flight, all text fully shown. */
+const hash = () => String((window.location && window.location.hash) || '');
+const review = /\breview\b/.test(hash());
+const still = reduced || review;
+const hashScene = () => { const m = hash().match(/scene=(\d+)/); return m ? +m[1] - 1 : 0; };
+if (still) document.body.classList.add('still');
+
+/* same flight path as pptx_to_scenes.py anchor_for() */
+function place(i) {
+  const z = -195 * i, x = 64 * Math.sin(i * 1.18 + .5), y = 38 * Math.sin(i * .73 + 1.9);
+  return { anchor: [x, y, z], cam: [x * .9, y + 9, z + 74], look: [x, y, z - 2] };
+}
+SCENES.forEach((S, i) => { const p = place(i); S.anchor = S.anchor || p.anchor; S.cam = S.cam || p.cam; S.look = S.look || p.look; });
+
+/* ── renderer: cap pixel ratio on phones — the biggest single perf win ── */
+const renderer = new THREE.WebGLRenderer({ antialias: !coarse, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, coarse ? 1.6 : 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setClearColor(0x05080e, 1);
+$('stage').appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x05080e, 0.0043);           // neighbours ~half dissolved at 195 units
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, .1, 2000);
+/* The HUD sits top-left, so shift the projection rather than the geometry:
+   the subject lands right of the text on wide screens and below it on tall ones,
+   and converted cam/look values stay valid. */
+function fitView() {
+  const w = window.innerWidth, h = window.innerHeight;
+  camera.aspect = w / h;
+  if (w / h > 1.2) camera.setViewOffset(w, h, -w * .14, 0, w, h);
+  else camera.setViewOffset(w, h, 0, -h * .12, w, h);
+  camera.updateProjectionMatrix();
+}
+fitView();
+scene.add(new THREE.AmbientLight(0x8899aa, .55));
+const sun = new THREE.DirectionalLight(0xffffff, .9); sun.position.set(40, 80, 60); scene.add(sun);
+
+/* dust along the whole path: always visible, so it is a Points object, not a scene group */
+const nDust = Math.round((coarse ? .4 : 1) * 1800), dust = new Float32Array(nDust * 3);
+const zSpan = 195 * SCENES.length + 300;
+for (let i = 0; i < nDust; i++) { dust[i*3] = (Math.random() - .5) * 400; dust[i*3+1] = (Math.random() - .5) * 240; dust[i*3+2] = 150 - Math.random() * zSpan; }
+const dustG = new THREE.BufferGeometry(); dustG.setAttribute('position', new THREE.BufferAttribute(dust, 3));
+const dot = document.createElement('canvas'); dot.width = dot.height = 32;   // without a sprite, points render as squares
+const dc = dot.getContext('2d'), grad = dc.createRadialGradient(16, 16, 0, 16, 16, 16);
+grad.addColorStop(0, 'rgba(255,255,255,1)'); grad.addColorStop(1, 'rgba(255,255,255,0)');
+dc.fillStyle = grad; dc.fillRect(0, 0, 32, 32);
+scene.add(new THREE.Points(dustG, new THREE.PointsMaterial({ color: 0x9fb8d0, size: (coarse ? 1.45 : 1) * 1.2, map: new THREE.CanvasTexture(dot),
+  transparent: true, opacity: .75, depthWrite: false })));
+
+/* ── scene groups; every material registered once with its base opacity ── */
+const groups = SCENES.map((S, i) => {
+  const g = new THREE.Group(); g.position.fromArray(S.anchor); g.userData.mats = [];
+  const P = {
+    mat(m, base) { m.transparent = true; m.userData.base = base; m.opacity = 0; g.userData.mats.push(m); return m; },
+  };
+  try { g.userData.update = S.build(g, P) || null; } catch (e) { report(e); }
+  scene.add(g); return g;
+});
+
+/* ── state ── */
+let idx = 0, smooth = 0, started = false, auto = false, sound = true, captionsOn = true, dwell = 0;
+const camPos = new THREE.Vector3().fromArray(SCENES[0].cam), lookPos = new THREE.Vector3().fromArray(SCENES[0].look);
+const tgtCam = new THREE.Vector3(), tgtLook = new THREE.Vector3();
+function snapCamera() { camPos.fromArray(SCENES[idx].cam); lookPos.fromArray(SCENES[idx].look); smooth = idx; }
+function damp(cur, tgt, k, dt) { return tgt + (cur - tgt) * Math.exp(-k * dt); }
+const smoothstep = x => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
+
+/* ── kinetic typography: a tokeniser that tracks markers, never a whitespace split on HTML ── */
+function kinetic(src, startDelay) {
+  const re = /<(hl|num|warn)>|<\/(?:hl|num|warn)>|[^<]+/g;
+  let out = '', cls = '', n = 0, m;
+  while ((m = re.exec(src))) {
+    if (m[1]) { cls = m[1]; continue; }
+    if (m[0][0] === '<') { cls = ''; continue; }
+    out += m[0].split(/(\s+)/).map(w => {
+      if (!w) return '';
+      if (/^\s+$/.test(w)) return ' ';
+      const esc = w.replace(/&(?![a-z#0-9]+;)/gi, '&amp;');
+      const delay = still ? 0 : startDelay + 0.045 * n++;
+      return '<span class="w' + (cls ? ' ' + cls : '') + '" style="animation-delay:' + delay.toFixed(3) + 's">' + esc + '</span>';
+    }).join('');
+  }
+  return out;
+}
+const plain = src => src.replace(/<\/?(hl|num|warn)>/g, '');
+
+function renderHud() {
+  const S = SCENES[idx];
+  $('eyebrow').textContent = S.eyebrow || '';
+  $('title').textContent = S.title;
+  $('lines').innerHTML = S.lines.map((l, k) => '<p>' + kinetic(l, .15 + k * .35) + '</p>').join('');
+  const pad = n => String(n).padStart(2, '0');
+  $('counter').innerHTML = pad(idx + 1) + ' <span>/ ' + pad(SCENES.length) + '</span>';
+}
+
+/* transcript: the whole narration as text, for anyone who cannot or will not listen */
+$('transcript-body').innerHTML = SCENES.map((S, i) =>
+  '<h3>' + (i + 1) + '. ' + plain(S.title) + '</h3><p>' + S.say + '</p>').join('');
+
+/* ── ambient audio: a soft pad on the scene chord, created inside the click gate ── */
+const Audio = (() => {
+  let ac = null, master = null, voices = [];
+  return {
+    init() {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      try {
+        ac = new AC(); master = ac.createGain(); master.gain.value = 0;
+        const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900;
+        master.connect(lp); lp.connect(ac.destination);
+        voices = [0, 1, 2, 3].map(() => {
+          const o = ac.createOscillator(), gn = ac.createGain();
+          o.type = 'sine'; gn.gain.value = .045; o.connect(gn); gn.connect(master); o.start(); return o;
+        });
+        this.level();
+      } catch (e) { ac = null; }
+    },
+    chord(f) { if (!ac) return; const t = ac.currentTime; voices.forEach((o, k) => o.frequency.setTargetAtTime(f[k % f.length], t, still ? .05 : .8)); },
+    level() { if (ac) master.gain.setTargetAtTime(sound ? .9 : 0, ac.currentTime, .3); },
+  };
+})();
+
+/* ── narration ──────────────────────────────────────────────────────────
+   - sentence-sized utterances with short gaps: the largest naturalness gain
+   - cancel() then speak() in one tick is swallowed by Chrome/Edge: wait 130 ms
+   - utterances are held in `live` so they are not garbage-collected mid-speech
+   - onerror 'interrupted'/'canceled' is ours; any other error skips the sentence
+   - a per-sentence watchdog rescues network voices that never fire onend
+   - a generation counter stops callbacks from cancelled queues driving new ones */
+const Narr = (() => {
+  const synth = window.speechSynthesis;
+  let gen = 0, queue = [], live = [], active = false, current = '', timer = 0, keep = 0, voice = null, legacy = false;
+  function pick() {
+    if (!synth) return;
+    const vs = synth.getVoices().filter(v => /^en/i.test(v.lang));
+    let best = null, bestScore = -1e9;
+    vs.forEach(v => {
+      const n = (v.name || '').toLowerCase();
+      let s = 0;
+      if (/premium|enhanced|neural|natural|siri/.test(n)) s += 60;
+      if (v.localService === false) s += 26;
+      if (/google/.test(n)) s += 22;
+      if (/en-gb/i.test(v.lang)) s += 14;
+      if (/compact|eloquence|novelty|bells|bubbles|whisper|zarvox|trinoids|albert|bad news|good news|jester|organ|superstar|wobble|cellos|boing/.test(n)) s -= 80;
+      if (s > bestScore) { best = v; bestScore = s; }
+    });
+    voice = best;
+    legacy = !!best && best.localService !== false && bestScore < 20;    // e.g. SAPI5 David/Zira
+  }
+  if (synth) { pick(); synth.onvoiceschanged = pick; }
+  const caption = t => { $('captions').textContent = t; };
+  const sentences = t => (t.match(/[^.!?]+[.!?]+["'’”)\]]*|[^.!?]+$/g) || []).map(s => s.trim()).filter(Boolean);
+  const budget = s => (s.split(/\s+/).length / 2.6 * 2 + 5) * 1000;   // ≈2.6 words/s, ×2, +5 s
+
+  function clear() { clearTimeout(timer); clearInterval(keep); }
+  function stop() { gen++; queue = []; active = false; current = ''; clear(); if (synth) synth.cancel(); caption(''); }
+  function speakQueue(list) {
+    stop();
+    if (!synth || !sound || !list.length) return;
+    queue = list.slice(); active = true;
+    const g = gen; timer = setTimeout(() => next(g), 130);
+  }
+  function next(g) {
+    if (g !== gen) return;
+    clear();
+    const s = queue.shift();
+    if (s === undefined) { active = false; current = ''; caption(''); return; }
+    current = s;
+    const u = new SpeechSynthesisUtterance(s);
+    if (voice) u.voice = voice;
+    u.rate = legacy ? .9 : .95;
+    u.pitch = legacy ? 1 : .97 + Math.random() * .06;            // SAPI voices warble with pitch variation
+    live.push(u);
+    let done = false;
+    const advance = () => {
+      if (done || g !== gen) return;
+      done = true; live = live.filter(x => x !== u); clear();
+      timer = setTimeout(() => next(g), 150 + Math.random() * 110);
+    };
+    u.onend = advance;
+    u.onerror = e => { if (e && (e.error === 'interrupted' || e.error === 'canceled')) return; advance(); };
+    caption(captionsOn ? s : '');
+    synth.speak(u);
+    timer = setTimeout(() => { if (!done && g === gen) { synth.cancel(); advance(); } }, budget(s));
+    // ~15 s cutoff on some desktop local voices; the pause/resume trick breaks mobile speech
+    if (!coarse && s.split(/\s+/).length > 28)
+      keep = setInterval(() => { if (g === gen && synth.speaking) { synth.pause(); synth.resume(); } }, 9000);
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !active || !current) return;
+    speakQueue([current].concat(queue));                        // hidden tabs may never resume on their own
+  });
+  return {
+    say(text) { speakQueue(sentences(text)); },
+    stop,
+    idle: () => !active,
+    showCaption() { caption(captionsOn && active ? current : ''); },
+    /* autoplay fallback cap from the script's own length, so long scenes are not cut off */
+    cap: text => sentences(text).reduce((a, s) => a + budget(s) + 260, 2000) / 1000,
+  };
+})();
+
+/* ── navigation: keys, buttons and gestures all go through act() ── */
+function go(i) {
+  i = Math.max(0, Math.min(SCENES.length - 1, i));
+  const changed = i !== idx;
+  idx = i; dwell = 0;
+  renderHud(); syncBtns();
+  Audio.chord(SCENES[idx].chord);
+  if (started) { if (sound) Narr.say(SCENES[idx].say); else Narr.stop(); }
+  if (still) snapCamera();
+  return changed;
+}
+function setTranscript(open) {
+  $('transcript').hidden = !open;
+  $('b-transcript').setAttribute('aria-expanded', String(open));
+  if (open) $('b-close').focus(); else $('b-transcript').focus();
+}
+function act(name) {
+  switch (name) {
+    case 'next': if (!go(idx + 1) && auto) auto = false; break;
+    case 'prev': go(idx - 1); break;
+    case 'first': go(0); break;
+    case 'last': go(SCENES.length - 1); break;
+    case 'auto': auto = !auto; dwell = 0; break;
+    case 'sound': sound = !sound; Audio.level(); if (sound) Narr.say(SCENES[idx].say); else Narr.stop(); break;
+    case 'cc': captionsOn = !captionsOn; document.body.classList.toggle('no-cc', !captionsOn); Narr.showCaption(); break;
+    case 'transcript': setTranscript($('transcript').hidden); break;
+    case 'close': setTranscript(false); break;
+    case 'full':
+      if (document.fullscreenElement) document.exitFullscreen();
+      else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen();
+      break;
+  }
+  syncBtns();
+}
+function syncBtns() {
+  $('b-prev').disabled = idx === 0;
+  $('b-next').disabled = idx === SCENES.length - 1;
+  $('b-auto').setAttribute('aria-pressed', String(auto));
+  $('b-auto').textContent = auto ? 'Pause' : 'Autoplay';
+  $('b-sound').setAttribute('aria-pressed', String(sound));
+  $('b-cc').setAttribute('aria-pressed', String(captionsOn));
+}
+if (!document.documentElement.requestFullscreen) $('b-full').hidden = true;   // iPhone Safari
+
+[['b-prev','prev'],['b-next','next'],['b-auto','auto'],['b-sound','sound'],['b-cc','cc'],
+ ['b-transcript','transcript'],['b-close','close'],['b-full','full']]
+  .forEach(([id, name]) => $(id).addEventListener('click', e => { if (e && e.stopPropagation) e.stopPropagation(); act(name); }));
+
+const KEYS = { ArrowRight: 'next', PageDown: 'next', ArrowLeft: 'prev', PageUp: 'prev', Home: 'first', End: 'last',
+               a: 'auto', m: 'sound', c: 'cc', t: 'transcript', f: 'full', Escape: 'close' };
+window.addEventListener('keydown', e => {
+  if (!started) return;
+  const name = KEYS[e.key] || KEYS[String(e.key).toLowerCase()];
+  if (!name || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (name === 'close' && $('transcript').hidden) { if (auto) act('auto'); return; }
+  if (e.preventDefault) e.preventDefault();
+  act(name);
+});
+
+/* touch: tap advances, horizontal swipe navigates both ways, vertical drags are ignored.
+   Gated on pointerType so a desktop mouse drag never navigates. */
+let down = null;
+window.addEventListener('pointerdown', e => { down = e.pointerType === 'mouse' ? null : { x: e.clientX, y: e.clientY }; });
+window.addEventListener('pointerup', e => {
+  if (!down || !started) return;
+  const dx = e.clientX - down.x, dy = e.clientY - down.y; down = null;
+  if (e.target && e.target.closest && e.target.closest('button, #transcript')) return;
+  if (Math.abs(dx) > 44 && Math.abs(dx) > 1.3 * Math.abs(dy)) act(dx < 0 ? 'next' : 'prev');
+  else if (Math.abs(dx) < 10 && Math.abs(dy) < 10) act('next');
+});
+
+/* the click gate: audio and speech both need a user gesture */
+$('gate').addEventListener('click', () => {
+  $('gate-wrap').classList.add('gone');
+  started = true;
+  Audio.init();
+  go(0);
+});
+
+let resizeT = 0;
+window.addEventListener('resize', () => {                       // mobile fires this as the URL bar slides
+  clearTimeout(resizeT);
+  resizeT = setTimeout(() => {
+    fitView();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  }, 180);
+});
+
+/* ── frame loop ─────────────────────────────────────────────────────────
+   NaN cascade: a non-finite dt inverts the damping, the camera goes to
+   Infinity then NaN, and `f <= 0.004` is false for NaN — every group shown
+   with an unrenderable opacity, permanently. So: clamp dt at both ends,
+   test `!(f > 0.004)`, and snap back if the camera ever goes non-finite. */
+let last = performance.now(), t = 0;
+function flyCamera(dt) {
+  if (!still) {
+    smooth = damp(smooth, idx, 2.2, dt);
+    const S = SCENES[idx];
+    tgtCam.fromArray(S.cam); tgtLook.fromArray(S.look);
+    camPos.set(damp(camPos.x, tgtCam.x, 1.6, dt), damp(camPos.y, tgtCam.y, 1.6, dt), damp(camPos.z, tgtCam.z, 1.6, dt));
+    lookPos.set(damp(lookPos.x, tgtLook.x, 2, dt), damp(lookPos.y, tgtLook.y, 2, dt), damp(lookPos.z, tgtLook.z, 2, dt));
+  }
+  if (!isFinite(camPos.x + camPos.y + camPos.z + lookPos.x + lookPos.y + lookPos.z + smooth)) snapCamera();
+  camera.position.copy(camPos); camera.lookAt(lookPos);
+}
+function fadeGroups(dt) {
+  groups.forEach((g, i) => {
+    const d = Math.abs(i - smooth);
+    const f = d > 1 ? 0 : smoothstep(1 - d);
+    if (!(f > .004)) { g.visible = false; return; }               // NaN-safe: unknown hides
+    g.visible = true;
+    const mats = g.userData.mats;
+    for (let k = 0; k < mats.length; k++) mats[k].opacity = mats[k].userData.base * f;
+    if (g.userData.update) g.userData.update(still ? 0 : t, still ? 0 : dt);
+  });
+}
+function pace(dt) {
+  if (!auto || !started) return;
+  dwell += dt;
+  const S = SCENES[idx], minDwell = 4;
+  const cap = sound ? Narr.cap(S.say) : 3 + plain(S.lines.join(' ')).split(/\s+/).length / 3;
+  if ((dwell > minDwell && Narr.idle()) || dwell > cap) act('next');
+}
+function frame(now) {
+  requestAnimationFrame(frame);                                 // schedule first: an exception must not end the loop
+  try {
+    let dt = (now - last) / 1000; last = now;
+    if (!(dt > 0)) dt = 1 / 60; else if (dt > .08) dt = .08;
+    t += dt;
+    flyCamera(dt);
+    fadeGroups(dt);
+    pace(dt);
+
+    renderer.render(scene, camera);
+  } catch (e) { report(e); }
+}
+
+renderHud(); syncBtns();
+if (review) {
+  $('gate-wrap').classList.add('gone');
+  started = true; sound = false;
+  go(hashScene());
+  window.addEventListener('hashchange', () => go(hashScene()));
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
