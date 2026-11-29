@@ -1,12 +1,12 @@
 # claude-science-skills
 
-21 Claude skills for virology, immunology, antigen & epitope work, and vaccine
+22 Claude skills for virology, immunology, antigen & epitope work, and vaccine
 design. Most are a trimmed subset of
 [K-Dense-AI/scientific-agent-skills](https://github.com/K-Dense-AI/scientific-agent-skills)
 (MIT); the full upstream repo exceeds the 100 MB skill-import limit, so this
 subset keeps only what these workflows need and imports cleanly.
 
-- **Original to this repo:** `immunoinformatics`, `conservation-mapping`, `construct-assembly`, `vector-integration-analysis`
+- **Original to this repo:** `immunoinformatics`, `conservation-mapping`, `construct-assembly`, `vector-integration-analysis`, `3d-science-explainer`
 - **Locally modified:** `tamarind`, `phylogenetics`
 - **Unchanged from upstream:** the remaining 15
 
@@ -48,6 +48,7 @@ another's workflow.
 | Literature & writing | `paper-lookup` | Multi-API scholarly search (18 sources) with provenance |
 | | `scientific-writing` | Drafts and audits manuscripts with evidence provenance, reporting-guideline coverage, authorship tracking |
 | | `scientific-visualization` | Truthful, accessible, publication-ready figures (Matplotlib, Seaborn, Plotly) |
+| | `3d-science-explainer` | Single-file Three.js explainers flown through 3D scenes, with narration, captions and a transcript; every scene checked headlessly and visually; built from a starter page or converted from a `.pptx` |
 | Study design | `experimental-design` | Chooses designs, randomizes, and blocks before data collection |
 | | `statistical-power` | Sample-size and power calculations |
 
@@ -104,13 +105,15 @@ approximate. Cluster IDs can differ between backends at the same resolution, so
 annotations keyed to cluster IDs do not survive a backend switch — pin
 `SCI_DEVICE` and record which backend produced a result.
 
-The other fourteen skills are CPU-bound for reasons that are not
+The other fifteen skills are CPU-bound for reasons that are not
 interchangeable — network-bound, IO-bound, dependent on a non-GPU external
 executable, already fast, or too small to pay off — and each states its own.
 Three have a real speedup available that is not a GPU, left opt-in rather than
 changed silently: `pydeseq2` defaults to `--n-cpus 1` and `pathway-enrichment`
 to `--threads 4`, and `statistical-power` benefits from vectorisation in the
 closed-form cases and multiprocessing across replicates.
+`3d-science-explainer` is a special case: the page it builds renders on the
+viewer's GPU through WebGL, but building and testing it needs no GPU at all.
 
 ## Original skills
 
@@ -148,6 +151,19 @@ drift out of sync with its live schema discovery.
 stable cell lines — how many integration sites, where, and copy number — from
 whole-genome or targeted insertion-site sequencing.
 
+**`3d-science-explainer`** — A single HTML page that flies a camera through 3D
+scenes, with kinetic HUD text, an ambient pad, and narration with captions and
+a full transcript. `assets/template.html` is a working starter that already
+handles the browser failure modes that otherwise go unnoticed: a NaN timestamp that blanks
+the canvas for good, a word-stagger that tears its own markup apart, and speech
+synthesis that drops or truncates sentences. `scripts/headless_check.js` tests
+the page against the real three.js without a browser, including an automatic
+ban on AI-style copy (dashes as punctuation, emoji, stock phrases, formula
+headlines). Before delivery every scene is screenshotted through a browser tool
+and corrected until the picture matches its copy. `scripts/pptx_to_scenes.py`
+turns an existing deck into a scene scaffold, taking narration from the speaker
+notes.
+
 ## Local modifications
 
 **`tamarind`** — Scope narrowed to de novo, binder, and antibody design and
@@ -167,7 +183,8 @@ runs end to end with FastTree where IQ-TREE is unavailable, stating what is lost
 a full ML analysis. Several upstream defects found by running the code — a
 temp-file rename failure, a silently skipped tree-collapse check, and an amino
 acid alphabet missing J, U and O — were fixed. (`phylogenetics` has no test
-suite of its own; `vector-integration-analysis` is the only skill with one.)
+suite of its own; only `vector-integration-analysis` and `3d-science-explainer`
+have one.)
 
 ## Specialists
 
